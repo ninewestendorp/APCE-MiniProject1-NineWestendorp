@@ -236,15 +236,6 @@ ggplot2::ggplot(many, ggplot2::aes(vole_march, fledged)) +
 
 ```
 
-
-# Seeing if environmental effects affect the fledgling success of the buzzards.
-```{r} 
-
-
-
-
-```
-
 # making a linear regression of fledged number against min_age and vole_march 
 ```{r} 
 
