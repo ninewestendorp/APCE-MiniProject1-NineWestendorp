@@ -1,0 +1,255 @@
+# Start of Mini Project 1: Fledgling success in Buzzard population Friesland
+
+
+# read data from Google sheets database
+First read the setup file for functions as reading your google sheet database. 
+```{r}
+# include the setup file
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+```{r}
+gsheets_auth()
+
+data<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT1NQQUsVqwZfPISjeNRzs/")
+
+```
+
+# Select data needed for the project 
+```{r}
+# i need to organize the data on individual_id, min_age, sex, year, fledged, hellmann_winter 
+
+id_success <- data$fact_reproduction |>
+  dplyr::group_by(individual_id, year) |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::select(individual_id, sex, year, fledged, min_age)
+
+```
+
+# fixed data 
+```{r}
+id_success <- data$fact_reproduction |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::left_join(data$dim_years, by = "year") |>
+  dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
+  dplyr::filter(eggs > 0) |>                       # breeding attempts only
+  tidyr::drop_na(fledged, min_age, vole_march) |>  # add hellmann_winter if you use it
+  dplyr::select(individual_id, sex, year, min_age, eggs, fledged,
+                vole_march, hellmann_winter)
+
+# numbers for Methods
+nrow(data$fact_reproduction)                 # all rows
+nrow(id_success)                             # rows used
+dplyr::n_distinct(id_success$individual_id)  # individuals
+id_success |> dplyr::count(individual_id) |> dplyr::count(n, name = "n_individuals")
+
+
+
+```
+
+# Making a linear regression of flegded number against min_age 
+```{r} 
+lm_test <- lm(fledged~min_age, data=id_success) 
+
+summary(lm_test)
+ ggplot(id_success, aes(x=min_age, y=fledged)) +
+  geom_point() +
+  geom_smooth(method="lm", se=FALSE, color="blue") +
+  labs(title="Linear Regression of Fledged Number vs Min Age",
+       x="Minimum Age",
+       y="Fledged Number") +
+  theme_minimal()
+
+```
+
+# Step 1 -> making a first model: fledged number and individual as random effect 
+```{r}
+m1<-glmmTMB::glmmTMB(fledged~ (1|individual_id), data=id_success)
+summary(m1)
+
+
+```
+
+# Step 2 -> making the second model: fledged number, individual and year as random effect
+```{r} 
+m2 <- glmmTMB::glmmTMB(fledged ~ (1|individual_id) + (1|year), data=id_success)
+summary(m2)
+
+
+```
+
+# Step 3 -> making the third model: fledged number, individual and year as random effect, and sex as fixed effect
+```{r}
+m3 <- glmmTMB::glmmTMB(fledged ~ sex + (1|individual_id) + (1|year), data=id_success)
+summary(m3)
+# sex won't have a significant effect since the pairs breed for life (monogamous species), so the sex of the individual doesn't matter for fledged number. 
+
+
+
+
+```
+
+# Step 3.1 -> third model: fledged number, annual fixed effect, sex, and individual and year as random effect
+```{r} 
+m3.1 <- glmmTMB::glmmTMB(fledged ~ sex + min_age + (1|individual_id) + (1|year), data=id_success)
+summary(m3.1)
+
+```
+
+# Step 4 -> making the fourth model: trait ~ within + between + (1|individual_id)
+```{r} 
+# first we need to calculate the within and between effects of min_age on fledged number.
+# within = min_age - mean(min_age) for each individual
+# between = mean(min_age) for each individual
+
+age <- id_success |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    within = min_age - mean(min_age, na.rm = TRUE), 
+    between = mean(min_age, na.rm = TRUE)) |>
+  dplyr::ungroup()
+
+
+
+m4 <- glmmTMB::glmmTMB(fledged ~ within + between + (1|individual_id), data=age)
+summary(m4)
+
+
+```
+
+# Measuring the repeatability 
+```{r}
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m4)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m4)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m4)^2
+
+# Calculate repeatability
+R_fledged_m4 <- var_individual / (var_individual + var_residual)
+R_fledged_m4 # =0.100
+
+```
+
+# repeatability table for each model
+```{r}
+rep_table <- function(m) {
+  vc    <- glmmTMB::VarCorr(m)$cond
+  v_id  <- as.numeric(vc$individual_id[1, 1])
+  v_yr  <- if ("year" %in% names(vc)) as.numeric(vc$year[1, 1]) else NA
+  v_res <- sigma(m)^2
+  tot   <- sum(c(v_id, v_yr, v_res), na.rm = TRUE)
+  data.frame(var_id = v_id, var_yr = v_yr, var_res = v_res,
+             R_id = v_id / tot, R_yr = v_yr / tot)
+}
+dplyr::bind_rows(m1 = rep_table(m1), m2 = rep_table(m2),
+                 m3 = rep_table(m3.1), m4 = rep_table(m4), .id = "model")
+
+
+```
+
+# Now that i have this code, i can maybe see how this is influence by environmental factors, like vole presents and the hellmann winter index. 
+```{r}
+id_env <- data$fact_reproduction |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::left_join(data$dim_years, by = "year") |>
+  dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
+  dplyr::filter(eggs > 0) |>                                  # breeding attempts only
+  tidyr::drop_na(fledged, vole_march, hellmann_winter) |>
+  dplyr::mutate(vole_z   = as.numeric(scale(vole_march)),     # scale AFTER filtering
+                winter_z = as.numeric(scale(hellmann_winter))) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(vole_between   = mean(vole_z),
+                vole_within    = vole_z - vole_between,
+                winter_between = mean(winter_z),
+                winter_within  = winter_z - winter_between) |>
+  dplyr::ungroup()
+
+nrow(id_env); dplyr::n_distinct(id_env$individual_id)
+
+m1 <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = id_env)
+summary(m1)
+m2 <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = id_env)
+summary(m2)
+m3 <- glmmTMB::glmmTMB(fledged ~ vole_z + (1|individual_id) + (1|year), data = id_env)
+summary(m3)
+m4 <- glmmTMB::glmmTMB(fledged ~ vole_within + vole_between + (1|individual_id), data = id_env)
+summary(m4)
+
+fit_set <- function(x, d = id_env) {
+  list(
+    m1 = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = d),
+    m2 = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = d),
+    m3 = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_z"), "(1|individual_id)", "(1|year)"),
+                                      response = "fledged"), data = d),
+    m4 = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_within"), paste0(x, "_between"),
+                                        "(1|individual_id)"),
+                                      response = "fledged"), data = d)
+  )
+}
+
+vole   <- fit_set("vole")
+winter <- fit_set("winter")
+lapply(vole, summary)
+
+m4_diff <- glmmTMB::glmmTMB(fledged ~ vole_z + vole_between + (1|individual_id),
+                            data = id_env)
+summary(m4_diff)
+
+rep_table <- function(m) {
+  vc    <- glmmTMB::VarCorr(m)$cond
+  v_id  <- as.numeric(vc$individual_id[1, 1])
+  v_yr  <- if ("year" %in% names(vc)) as.numeric(vc$year[1, 1]) else NA
+  v_res <- sigma(m)^2
+  tot   <- sum(c(v_id, v_yr, v_res), na.rm = TRUE)
+  data.frame(var_id = v_id, var_yr = v_yr, var_res = v_res,
+             R_id = v_id / tot, R_yr = v_yr / tot)
+}
+dplyr::bind_rows(lapply(vole, rep_table), .id = "model")
+
+```
+
+# plotting 
+```{r} 
+ggplot2::ggplot(id_env, ggplot2::aes(vole_march, fledged)) +
+  ggplot2::geom_jitter(height = 0.1, alpha = 0.3) +
+  ggplot2::geom_smooth(method = "lm", colour = "blue") +
+  ggplot2::labs(x = "Vole index (March)", y = "Chicks fledged") +
+  ggplot2::theme_minimal()
+
+# per bird plot
+many <- id_env |> dplyr::add_count(individual_id) |> dplyr::filter(n >= 3)
+
+ggplot2::ggplot(many, ggplot2::aes(vole_march, fledged)) +
+  ggplot2::geom_smooth(ggplot2::aes(group = individual_id), method = "lm",
+                       se = FALSE, linewidth = 0.3, colour = "grey60") +
+  ggplot2::geom_smooth(data = id_env, method = "lm", colour = "blue", linewidth = 1.2) +
+  ggplot2::labs(x = "Vole index (March)", y = "Chicks fledged") +
+  ggplot2::theme_minimal()
+
+
+```
+
+
+# Seeing if environmental effects affect the fledgling success of the buzzards.
+```{r} 
+
+
+
+
+```
+
+# making a linear regression of fledged number against min_age and vole_march 
+```{r} 
+
+
+
+
+
+```

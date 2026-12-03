@@ -1,0 +1,14 @@
+# read data from Google sheets database
+First read the setup file for functions as reading your google sheet database. 
+```{r}
+# include the setup file
+source(here::here("scripts","01-setup.R"))
+```
+
+# organizing the data 
+```{r} 
+
+
+
+
+```
