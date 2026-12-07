@@ -18,7 +18,7 @@ data<-read_gsdb("https://docs.google.com/spreadsheets/d/1p6LpEnmEB0ROeSyBkrhJqNT
 
 # Select data needed for the project 
 ```{r}
-# i need to organize the data on individual_id, min_age, sex, year, fledged, hellmann_winter 
+# i need to organize the data on individual_id, min_age, sex, year, fledged
 
 id_success <- data$fact_reproduction |>
   dplyr::group_by(individual_id, year) |>
@@ -34,9 +34,9 @@ id_success <- data$fact_reproduction |>
   dplyr::left_join(data$dim_years, by = "year") |>
   dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
   dplyr::filter(eggs > 0) |>                       # breeding attempts only
-  tidyr::drop_na(fledged, min_age, vole_march) |>  # add hellmann_winter 
+  tidyr::drop_na(fledged, min_age, vole_march) |>  
   dplyr::select(individual_id, sex, year, min_age, eggs, fledged,
-                vole_march, hellmann_winter)
+                vole_march)
 
 # numbers for Methods
 nrow(data$fact_reproduction)                 # all rows
@@ -162,21 +162,18 @@ dplyr::bind_rows(m1 = rep_table(m1), m2 = rep_table(m2),
 
 ```
 
-# Now that i have this code, i can maybe see how this is influence by environmental factors, like vole presence and the hellmann winter index. 
+# Now that i have this code, i can maybe see how this is influence by environmental factors, like vole presence 
 ```{r}
 id_env <- data$fact_reproduction |>
   dplyr::left_join(data$dim_individuals, by = "individual_id") |>
   dplyr::left_join(data$dim_years, by = "year") |>
   dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
   dplyr::filter(eggs > 0) |>                                  # breeding attempts only
-  tidyr::drop_na(fledged, vole_march, hellmann_winter) |>
-  dplyr::mutate(vole_z   = as.numeric(scale(vole_march)),     # scale AFTER filtering
-                winter_z = as.numeric(scale(hellmann_winter))) |>
+  tidyr::drop_na(fledged, min_age, vole_march) |>
+  dplyr::mutate(vole_z = as.numeric(scale(vole_march))) |>    # scale AFTER filtering
   dplyr::group_by(individual_id) |>
-  dplyr::mutate(vole_between   = mean(vole_z),
-                vole_within    = vole_z - vole_between,
-                winter_between = mean(winter_z),
-                winter_within  = winter_z - winter_between) |>
+  dplyr::mutate(vole_between = mean(vole_z),
+                vole_within  = vole_z - vole_between) |>
   dplyr::ungroup()
 
 nrow(id_env); dplyr::n_distinct(id_env$individual_id)
@@ -205,7 +202,6 @@ fit_set <- function(x, d = id_env) {
 }
 
 vole   <- fit_set("vole")
-winter <- fit_set("winter")
 lapply(vole, summary)
 
 m4_diff <- glmmTMB::glmmTMB(fledged ~ vole_z + vole_between + (1|individual_id),
@@ -341,11 +337,10 @@ make_table <- function(set, x) {
 }
 
 tab_vole   <- make_table(vole,   "vole")
-tab_winter <- make_table(winter, "winter")
+
 
 knitr::kable(tab_vole)       # view it
 write.csv(tab_vole,   "table_vole.csv")
-write.csv(tab_winter, "table_winter.csv")
 
 to_template <- function(tab) {
   blank <- rep("", 4)
@@ -413,15 +408,12 @@ id_env_f <- data$fact_reproduction |>
   dplyr::left_join(data$dim_individuals, by = "individual_id") |>
   dplyr::left_join(data$dim_years, by = "year") |>
   dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
- dplyr::filter(sex == "female", eggs > 0) |>                               # breeding attempts only, females only
-  tidyr::drop_na(fledged, vole_march, hellmann_winter) |>
-  dplyr::mutate(vole_z   = as.numeric(scale(vole_march)),     # scale AFTER filtering
-                winter_z = as.numeric(scale(hellmann_winter))) |>
+  dplyr::filter(sex == "female", eggs > 0) |>
+  tidyr::drop_na(fledged, min_age, vole_march) |>
+  dplyr::mutate(vole_z = as.numeric(scale(vole_march))) |>
   dplyr::group_by(individual_id) |>
-  dplyr::mutate(vole_between   = mean(vole_z),
-                vole_within    = vole_z - vole_between,
-                winter_between = mean(winter_z),
-                winter_within  = winter_z - winter_between) |>
+  dplyr::mutate(vole_between = mean(vole_z),
+                vole_within  = vole_z - vole_between) |>
   dplyr::ungroup()
 ```
 
@@ -453,11 +445,9 @@ fit_set <- function(x, d = id_env_f) {
 # line 394: count individuals in the female data
 nrow(id_env_f); dplyr::n_distinct(id_env_f$individual_id)
 
-# replace the vole <- / winter <- lines with:
+# replace the vole <- lines with:
 vole_all <- fit_set("vole",   d = id_env)
 vole_f   <- fit_set("vole",   d = id_env_f)
-winter_all <- fit_set("winter", d = id_env)
-winter_f   <- fit_set("winter", d = id_env_f)
 
 
 
@@ -500,6 +490,57 @@ comp <- rbind(comp, "N nests" = n_rows, "N birds" = n_birds)
 knitr::kable(comp)
 write.csv(comp, "table_all_vs_females.csv")
 
+
+
+
+```
+
+# table 
+```{r}
+# age models and tables
+
+# 1. add the age columns to both data sets
+add_age <- function(d) {
+  d |>
+    dplyr::mutate(age_z = as.numeric(scale(min_age))) |>
+    dplyr::group_by(individual_id) |>
+    dplyr::mutate(age_between = mean(age_z),
+                  age_within  = age_z - age_between) |>
+    dplyr::ungroup()
+}
+id_env   <- add_age(id_env)
+id_env_f <- add_age(id_env_f)
+
+# 2. fit the four models for age
+age_all <- fit_set("age", d = id_env)
+age_f   <- fit_set("age", d = id_env_f)
+
+# 3. check: all models should use the same number of rows as the vole models
+sapply(c(age_all, vole_all), nobs)
+sapply(c(age_f,   vole_f),   nobs)
+
+# 4. tables
+tab_age_all <- make_table(age_all, "age")
+tab_age_f   <- make_table(age_f,   "age")
+knitr::kable(tab_age_f)
+
+# 5. template layout, copied to the clipboard (Mac)
+tpl_age <- to_template(tab_age_f)
+write.table(tpl_age, pipe("pbcopy"), sep = "\t", quote = FALSE,
+            row.names = FALSE, col.names = FALSE)
+
+# 6. comparison table, all birds vs females
+comp_age <- cbind(tab_age_all, tab_age_f)[, c(1, 5, 2, 6, 3, 7, 4, 8)]
+colnames(comp_age) <- c("m1 all", "m1 F", "m2 all", "m2 F",
+                        "m3 all", "m3 F", "m4 all", "m4 F")
+comp_age <- rbind(comp_age,
+                  "N nests" = rep(c(nrow(id_env), nrow(id_env_f)), 4),
+                  "N birds" = rep(c(dplyr::n_distinct(id_env$individual_id),
+                                    dplyr::n_distinct(id_env_f$individual_id)), 4))
+knitr::kable(comp_age)
+write.csv(comp_age, "table_age_all_vs_females.csv")
+
+```
 
 
 
