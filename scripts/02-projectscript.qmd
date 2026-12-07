@@ -65,7 +65,7 @@ summary(lm_test)
 
 # Step 1 -> making a first model: fledged number and individual as random effect 
 ```{r}
-m1<-glmmTMB::glmmTMB(fledged~ (1|individual_id), data=id_success)
+m1<-glmmTMB::glmmTMB(fledged~ (1|individual_id), data=id_env_f)
 summary(m1)
 
 # highly significant (***), 
@@ -76,7 +76,7 @@ summary(m1)
 
 # Step 2 -> making the second model: fledged number, individual and year as random effect
 ```{r} 
-m2 <- glmmTMB::glmmTMB(fledged ~ (1|individual_id) + (1|year), data=id_success)
+m2 <- glmmTMB::glmmTMB(fledged ~ (1|individual_id) + (1|year), data=id_env_f)
 summary(m2)
 # also highly significant (***),
 # the year has a significant effect on the number of fledged young, which is expected as each year has different environmental factors that can affect breeding success, such as food availability, weather conditions. 
@@ -85,7 +85,7 @@ summary(m2)
 
 # Step 3 -> making the third model: fledged number, individual and year as random effect, and sex as fixed effect
 ```{r}
-m3 <- glmmTMB::glmmTMB(fledged ~ sex + (1|individual_id) + (1|year), data=id_success)
+m3 <- glmmTMB::glmmTMB(fledged ~ min_age + (1|individual_id) + (1|year), data=id_env_f)
 summary(m3)
 # sex won't have a significant effect since the pairs breed for life (monogamous species), so the sex of the individual doesn't matter for fledged number. 
 # the result for sex is nog significant (p=0.8), so we can conclude that sex does not have a significant effect on the number of fledged young.
@@ -97,8 +97,8 @@ summary(m3)
 
 # Step 3.1 -> third model: fledged number, annual fixed effect, sex, and individual and year as random effect
 ```{r} 
-m3.1 <- glmmTMB::glmmTMB(fledged ~ sex + min_age + (1|individual_id) + (1|year), data=id_success)
-summary(m3.1)
+#m3.1 <- glmmTMB::glmmTMB(fledged ~ sex + min_age + (1|individual_id) + (1|year), data=id_success)
+#summary(m3.1)
 # here once again the sex does not have a significant effect but the min_age does (***). 
 # this is what i also hypothesized, since the minimum age of the bird will have an effect on the number of fledged young, as older birds are more experienced and likely have better breeding success.
 ```
@@ -109,7 +109,7 @@ summary(m3.1)
 # within = min_age - mean(min_age) for each individual
 # between = mean(min_age) for each individual
 
-age <- id_success |>
+age <- id_env_f |>
   dplyr::group_by(individual_id) |>
   dplyr::mutate(
     within = min_age - mean(min_age, na.rm = TRUE), 
@@ -262,6 +262,7 @@ ggplot2::ggplot(year_means, ggplot2::aes(vole_march, fledged)) +
   ggplot2::labs(x = "Vole index (March)", y = "Mean chicks fledged per nest", size = "Nests") +
   ggplot2::theme_minimal()
 
+ggsave(here::here("figures", "vole_fledged_years.png"), width = 6, height = 4, dpi = 300)
 # each dot represents a different year, and the size corresponds to how many nests were measured in that year. This can then indicate the limited power of this data in some years.
 # very large confidence band as well 
 ```
@@ -285,6 +286,18 @@ ggplot2::ggplot(many, ggplot2::aes(vole_march, fledged)) +
   ggplot2::labs(x = "Vole count (March)", y = "Chicks fledged") +
   ggplot2::theme_minimal()
 
+# per bird, for age (not vole count)
+many_f <- id_env_f |> dplyr::add_count(individual_id) |> dplyr::filter(n >= 3)
+
+ggplot2::ggplot(many_f, ggplot2::aes(min_age, fledged)) +
+  ggplot2::geom_smooth(ggplot2::aes(group = individual_id), method = "lm",
+                       se = FALSE, linewidth = 0.3, colour = "grey60") +
+  ggplot2::geom_smooth(data = id_env, method = "lm", colour = "blue", linewidth = 1.2) +
+  ggplot2::labs(x = "Age (female)", y = "Chicks fledged") +
+  ggplot2::theme_minimal()
+
+ggsave(here::here("figures", "age_fledged.png"), width = 6, height = 4, dpi = 300)
+
 
 ```
 
@@ -300,19 +313,19 @@ model_col <- function(m, x) {
     if (term %in% rownames(ci))
       fmt(ci[term, "Estimate"], ci[term, "2.5 %"], ci[term, "97.5 %"]) else ""
   }
-  var_ci <- function(pat) {                          # SD -> variance (square estimate and limits)
-    i <- grep(pat, rownames(ci), fixed = TRUE)
-    if (length(i) == 0) return("")
-    fmt(ci[i[1], "Estimate"]^2, ci[i[1], "2.5 %"]^2, ci[i[1], "97.5 %"]^2, 3)
-  }
+  var_ci <- function(term) {
+  i <- grep(term, rownames(ci), fixed = TRUE)   # finds the SD row for this random effect
+  if (length(i) == 0) return("")
+  fmt(ci[i[1], "Estimate"]^2, ci[i[1], "2.5 %"]^2, ci[i[1], "97.5 %"]^2, 3)
+}
   r <- rep_table(m)                                  # your function: variances and repeatabilities
   
   c(Intercept  = fx("(Intercept)"),
     Population = fx(paste0(x, "_z")),
     Within     = fx(paste0(x, "_within")),
     Between    = fx(paste0(x, "_between")),
-    Var_id     = var_ci("Std.Dev.individual_id"),
-    Var_yr     = var_ci("Std.Dev.year"),
+    Var_id     = var_ci("individual_id"),
+    Var_yr     = var_ci("year"),
     Var_res    = sprintf("%.3f", r$var_res),
     R_id       = sprintf("%.2f", r$R_id),
     R_yr       = ifelse(is.na(r$R_yr), "", sprintf("%.2f", r$R_yr)))
@@ -333,6 +346,33 @@ tab_winter <- make_table(winter, "winter")
 knitr::kable(tab_vole)       # view it
 write.csv(tab_vole,   "table_vole.csv")
 write.csv(tab_winter, "table_winter.csv")
+
+to_template <- function(tab) {
+  blank <- rep("", 4)
+  rbind(blank,                                   # "Fixed effects" header row
+        tab["Intercept (95% CI)", ],
+        blank,
+        tab["Population effect", ],
+        blank,
+        tab["Within-subject effect", ],
+        tab["Between-subject effect", ],
+        blank,
+        blank,                                   # "Random effects" header row
+        tab["Variance id", ],
+        tab["Variance yr", ],
+        tab["Variance residual", ],
+        blank,
+        tab["Repeatability id", ],
+        tab["Repeatability yr", ])
+}
+
+tab_f   <- make_table(vole_f,   "vole")
+tab_all <- make_table(vole_all, "vole")
+
+tpl <- to_template(tab_f)       # or tab_all, see below
+
+write.csv(tpl, "table_template.csv")
+
 
 
 ```
