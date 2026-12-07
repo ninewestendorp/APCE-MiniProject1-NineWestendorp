@@ -34,7 +34,7 @@ id_success <- data$fact_reproduction |>
   dplyr::left_join(data$dim_years, by = "year") |>
   dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
   dplyr::filter(eggs > 0) |>                       # breeding attempts only
-  tidyr::drop_na(fledged, min_age, vole_march) |>  # add hellmann_winter if you use it
+  tidyr::drop_na(fledged, min_age, vole_march) |>  # add hellmann_winter 
   dplyr::select(individual_id, sex, year, min_age, eggs, fledged,
                 vole_march, hellmann_winter)
 
@@ -68,6 +68,9 @@ summary(lm_test)
 m1<-glmmTMB::glmmTMB(fledged~ (1|individual_id), data=id_success)
 summary(m1)
 
+# highly significant (***), 
+# the individual has a significant effect on the number of fledged young
+
 
 ```
 
@@ -75,7 +78,8 @@ summary(m1)
 ```{r} 
 m2 <- glmmTMB::glmmTMB(fledged ~ (1|individual_id) + (1|year), data=id_success)
 summary(m2)
-
+# also highly significant (***),
+# the year has a significant effect on the number of fledged young, which is expected as each year has different environmental factors that can affect breeding success, such as food availability, weather conditions. 
 
 ```
 
@@ -84,6 +88,7 @@ summary(m2)
 m3 <- glmmTMB::glmmTMB(fledged ~ sex + (1|individual_id) + (1|year), data=id_success)
 summary(m3)
 # sex won't have a significant effect since the pairs breed for life (monogamous species), so the sex of the individual doesn't matter for fledged number. 
+# the result for sex is nog significant (p=0.8), so we can conclude that sex does not have a significant effect on the number of fledged young.
 
 
 
@@ -94,7 +99,8 @@ summary(m3)
 ```{r} 
 m3.1 <- glmmTMB::glmmTMB(fledged ~ sex + min_age + (1|individual_id) + (1|year), data=id_success)
 summary(m3.1)
-
+# here once again the sex does not have a significant effect but the min_age does (***). 
+# this is what i also hypothesized, since the minimum age of the bird will have an effect on the number of fledged young, as older birds are more experienced and likely have better breeding success.
 ```
 
 # Step 4 -> making the fourth model: trait ~ within + between + (1|individual_id)
@@ -115,6 +121,8 @@ age <- id_success |>
 m4 <- glmmTMB::glmmTMB(fledged ~ within + between + (1|individual_id), data=age)
 summary(m4)
 
+# both within and between effects are significant (***), which means that both the individual variation in min_age and the average min_age of the individual have a significant effect on the number of fledged young.
+# the between age is however slightly more significant than the within age, which means that the average min_age of the individual has a slightly stronger effect on the number of fledged young than the individual variation in min_age.
 
 ```
 
@@ -154,7 +162,7 @@ dplyr::bind_rows(m1 = rep_table(m1), m2 = rep_table(m2),
 
 ```
 
-# Now that i have this code, i can maybe see how this is influence by environmental factors, like vole presents and the hellmann winter index. 
+# Now that i have this code, i can maybe see how this is influence by environmental factors, like vole presence and the hellmann winter index. 
 ```{r}
 id_env <- data$fact_reproduction |>
   dplyr::left_join(data$dim_individuals, by = "individual_id") |>
@@ -173,22 +181,24 @@ id_env <- data$fact_reproduction |>
 
 nrow(id_env); dplyr::n_distinct(id_env$individual_id)
 
-m1 <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = id_env)
-summary(m1)
-m2 <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = id_env)
-summary(m2)
-m3 <- glmmTMB::glmmTMB(fledged ~ vole_z + (1|individual_id) + (1|year), data = id_env)
-summary(m3)
-m4 <- glmmTMB::glmmTMB(fledged ~ vole_within + vole_between + (1|individual_id), data = id_env)
-summary(m4)
+m1_v <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = id_env)
+summary(m1_v) # -> highly significant (***), the individual has a significant effect on the number of fledged young. as i already concluded before in m1 
+m2_v <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = id_env)
+summary(m2_v) # -> highly significant (***), the year has a significant effect on the number of fledged young, which is expected as each year has different environmental factors that can affect breeding success, such as food availability, weather conditions. as i already concluded before 
+m3_v <- glmmTMB::glmmTMB(fledged ~ vole_z + (1|individual_id) + (1|year), data = id_env)
+summary(m3_v) # -> vole_z (standardize vole count) is not significant. Therefore the number of voles present during a year does not significantly affect the number of fledged young. This is surprising, as i expected that the number of voles present during a year would have a significant effect on the number of fledged young, as voles are an important food source for buzzards.
+m4_v <- glmmTMB::glmmTMB(fledged ~ vole_within + vole_between + (1|individual_id), data = id_env)
+summary(m4_v) # -> vole within is highly significant (***), vole between is very slightly significant (*). To test whether its a case of plasticity or selection, i made another model called m4_diff
+confint(m4_v)
+confint(m3_v)
 
 fit_set <- function(x, d = id_env) {
   list(
-    m1 = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = d),
-    m2 = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = d),
-    m3 = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_z"), "(1|individual_id)", "(1|year)"),
+    m1_v = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = d),
+    m2_v = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = d),
+    m3_v = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_z"), "(1|individual_id)", "(1|year)"),
                                       response = "fledged"), data = d),
-    m4 = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_within"), paste0(x, "_between"),
+    m4_v = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_within"), paste0(x, "_between"),
                                         "(1|individual_id)"),
                                       response = "fledged"), data = d)
   )
@@ -201,6 +211,12 @@ lapply(vole, summary)
 m4_diff <- glmmTMB::glmmTMB(fledged ~ vole_z + vole_between + (1|individual_id),
                             data = id_env)
 summary(m4_diff)
+# this model states vole_z is highly significant. 
+# A bird fledges about 0.1 more chicks per 1 SD increase in vole index.
+# voles raise fledging success at the individual level (plasticity), and birds that on average bred in vole-rich periods do equally well
+# i have to check for the years now, since the standard error is really small, it could mean that other variables are affecting the number of fledged young, such as the hellmann winter index, but this might be giving an overconfident vole effect. 
+# so i can add the year as a random effect 
+
 
 rep_table <- function(m) {
   vc    <- glmmTMB::VarCorr(m)$cond
@@ -215,12 +231,48 @@ dplyr::bind_rows(lapply(vole, rep_table), .id = "model")
 
 ```
 
+# adding year as random effect to the vole model 
+```{r}
+# m4 with year as an extra random effect (vole)
+m4_yr <- glmmTMB::glmmTMB(fledged ~ vole_within + vole_between + (1|individual_id) + (1|year),
+                          data = id_env)
+summary(m4_yr)
+
+# compare the within-vole effect without and with the year effect
+rbind(without_year = summary(vole$m4_v)$coefficients$cond["vole_within", ],
+      with_year    = summary(m4_yr)$coefficients$cond["vole_within", ])
+
+# CONCLUSIONS: 
+# the estimate value barely changed (still around 0,1) so there still is a slight relationship between vole count and fledgling number 
+# There is a positive trend, but once year-to-year variation is accounted for by adding in my year as random effect in the model, the evidence is not strong enough to deem the vole count as significant.
+# in my model m3, vole count is also not significant, and here the year is already as a random effect (just realized) so this supports my new m4 model as well
+
+# generalists -> dont rely on just one food source 
+
+#Plot 
+year_means <- id_env |>
+  dplyr::group_by(year) |>
+  dplyr::summarise(vole_march = dplyr::first(vole_march),
+                   fledged    = mean(fledged),
+                   n          = dplyr::n())
+
+ggplot2::ggplot(year_means, ggplot2::aes(vole_march, fledged)) +
+  ggplot2::geom_point(ggplot2::aes(size = n), alpha = 0.7) +
+  ggplot2::geom_smooth(method = "lm", colour = "blue") +
+  ggplot2::labs(x = "Vole index (March)", y = "Mean chicks fledged per nest", size = "Nests") +
+  ggplot2::theme_minimal()
+
+# each dot represents a different year, and the size corresponds to how many nests were measured in that year. This can then indicate the limited power of this data in some years.
+# very large confidence band as well 
+```
+
 # plotting 
 ```{r} 
+# average across individuals 
 ggplot2::ggplot(id_env, ggplot2::aes(vole_march, fledged)) +
   ggplot2::geom_jitter(height = 0.1, alpha = 0.3) +
   ggplot2::geom_smooth(method = "lm", colour = "blue") +
-  ggplot2::labs(x = "Vole index (March)", y = "Chicks fledged") +
+  ggplot2::labs(x = "Vole count (March)", y = "Chicks fledged") +
   ggplot2::theme_minimal()
 
 # per bird plot
@@ -230,15 +282,183 @@ ggplot2::ggplot(many, ggplot2::aes(vole_march, fledged)) +
   ggplot2::geom_smooth(ggplot2::aes(group = individual_id), method = "lm",
                        se = FALSE, linewidth = 0.3, colour = "grey60") +
   ggplot2::geom_smooth(data = id_env, method = "lm", colour = "blue", linewidth = 1.2) +
-  ggplot2::labs(x = "Vole index (March)", y = "Chicks fledged") +
+  ggplot2::labs(x = "Vole count (March)", y = "Chicks fledged") +
   ggplot2::theme_minimal()
 
 
 ```
 
-# making a linear regression of fledged number against min_age and vole_march 
+# making the table for in the report 
 ```{r} 
+fmt <- function(est, lo, hi, d = 2) sprintf("%.*f (%.*f, %.*f)", d, est, d, lo, d, hi)
 
+model_col <- function(m, x) {
+  ci <- confint(m)                                   # Wald 95% CIs: fixed effects, random-effect SDs, sigma
+  rownames(ci) <- sub("^cond\\.", "", rownames(ci))  # some versions prefix "cond."
+  
+  fx <- function(term) {
+    if (term %in% rownames(ci))
+      fmt(ci[term, "Estimate"], ci[term, "2.5 %"], ci[term, "97.5 %"]) else ""
+  }
+  var_ci <- function(pat) {                          # SD -> variance (square estimate and limits)
+    i <- grep(pat, rownames(ci), fixed = TRUE)
+    if (length(i) == 0) return("")
+    fmt(ci[i[1], "Estimate"]^2, ci[i[1], "2.5 %"]^2, ci[i[1], "97.5 %"]^2, 3)
+  }
+  r <- rep_table(m)                                  # your function: variances and repeatabilities
+  
+  c(Intercept  = fx("(Intercept)"),
+    Population = fx(paste0(x, "_z")),
+    Within     = fx(paste0(x, "_within")),
+    Between    = fx(paste0(x, "_between")),
+    Var_id     = var_ci("Std.Dev.individual_id"),
+    Var_yr     = var_ci("Std.Dev.year"),
+    Var_res    = sprintf("%.3f", r$var_res),
+    R_id       = sprintf("%.2f", r$R_id),
+    R_yr       = ifelse(is.na(r$R_yr), "", sprintf("%.2f", r$R_yr)))
+}
+
+make_table <- function(set, x) {
+  tab <- sapply(set, model_col, x = x)               # `set` must hold m1, m2, m3, m4 in this order
+  colnames(tab) <- c("m1", "m2", "m3", "m4")
+  rownames(tab) <- c("Intercept (95% CI)", "Population effect", "Within-subject effect",
+                     "Between-subject effect", "Variance id", "Variance yr",
+                     "Variance residual", "Repeatability id", "Repeatability yr")
+  tab
+}
+
+tab_vole   <- make_table(vole,   "vole")
+tab_winter <- make_table(winter, "winter")
+
+knitr::kable(tab_vole)       # view it
+write.csv(tab_vole,   "table_vole.csv")
+write.csv(tab_winter, "table_winter.csv")
+
+
+```
+
+
+# Looking at the difference between the effect of male and female age. Since now i've been looking at both together, but maybe i can split htem to see if there is a difference 
+```{r} 
+# adding age columns
+id_env <- id_env |>
+  dplyr::mutate(age_z = as.numeric(scale(min_age))) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(age_between = mean(age_z),
+                age_within  = age_z - age_between) |>
+  dplyr::ungroup()
+
+# does the age effect differ between the sexes?
+m_age_add <- glmmTMB::glmmTMB(fledged ~ sex + age_within + age_between +
+                                (1|individual_id) + (1|year), data = id_env)
+m_age_sex <- glmmTMB::glmmTMB(fledged ~ sex * age_within + sex * age_between +
+                                (1|individual_id) + (1|year), data = id_env)
+
+anova(m_age_add, m_age_sex)   # likelihood-ratio test of the two interactions
+summary(m_age_sex)
+# age within and age between are both highly significant, but the interaction with sex is not significant. This means that the effect of age on fledged number does not differ between males and females.
+
+m_age_by_sex <- glmmTMB::glmmTMB(fledged ~ 0 + sex + sex:age_within + sex:age_between +
+                                   (1|individual_id) + (1|year), data = id_env)
+confint(m_age_by_sex)
+
+# since we don't have a pair ID, we can't distinguish between the male and female of a pair, so we can't say anything about the effect of age on fledged number for a specific sex.
+
+
+```
+
+# would it be better to then only select for females? to prevent pseudoreplication
+```{r} 
+id_env_f <- data$fact_reproduction |>
+  dplyr::left_join(data$dim_individuals, by = "individual_id") |>
+  dplyr::left_join(data$dim_years, by = "year") |>
+  dplyr::mutate(sex = factor(sex, levels = c(1, 2), labels = c("female", "male"))) |>
+ dplyr::filter(sex == "female", eggs > 0) |>                               # breeding attempts only, females only
+  tidyr::drop_na(fledged, vole_march, hellmann_winter) |>
+  dplyr::mutate(vole_z   = as.numeric(scale(vole_march)),     # scale AFTER filtering
+                winter_z = as.numeric(scale(hellmann_winter))) |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(vole_between   = mean(vole_z),
+                vole_within    = vole_z - vole_between,
+                winter_between = mean(winter_z),
+                winter_within  = winter_z - winter_between) |>
+  dplyr::ungroup()
+```
+
+# running everything again
+```{r} 
+nrow(id_env_f); dplyr::n_distinct(id_env$individual_id)
+
+m1_v_f <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = id_env_f)
+summary(m1_v_f) # -> highly significant (***), the individual has a significant effect on the number of fledged young. as i already concluded before in m1 
+m2_v_f <- glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = id_env_f)
+summary(m2_v_f) # -> highly significant (***), the year has a significant effect on the number of fledged young, which is expected as each year has different environmental factors that can affect breeding success, such as food availability, weather conditions. as i already concluded before 
+m3_v_f <- glmmTMB::glmmTMB(fledged ~ vole_z + (1|individual_id) + (1|year), data = id_env_f)
+summary(m3_v_f) # -> vole_z (standardize vole count) is not significant. Therefore the number of voles present during a year does not significantly affect the number of fledged young. This is surprising, as i expected that the number of voles present during a year would have a significant effect on the number of fledged young, as voles are an important food source for buzzards.
+m4_v_f <- glmmTMB::glmmTMB(fledged ~ vole_within + vole_between + (1|individual_id), data = id_env_f)
+summary(m4_v_f) # -> vole within is highly significant (***), vole between is very slightly significant (*). To test whether its a case of plasticity or selection, i made another model called m4_diff
+
+fit_set <- function(x, d = id_env_f) {
+  list(
+    m1_v_f = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id), data = d),
+    m2_v_f = glmmTMB::glmmTMB(fledged ~ 1 + (1|individual_id) + (1|year), data = d),
+    m3_v_f = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_z"), "(1|individual_id)", "(1|year)"),
+                                      response = "fledged"), data = d),
+    m4_v_f = glmmTMB::glmmTMB(reformulate(c(paste0(x, "_within"), paste0(x, "_between"),
+                                        "(1|individual_id )"),
+                                      response = "fledged"), data = d)
+  )
+}
+
+# line 394: count individuals in the female data
+nrow(id_env_f); dplyr::n_distinct(id_env_f$individual_id)
+
+# replace the vole <- / winter <- lines with:
+vole_all <- fit_set("vole",   d = id_env)
+vole_f   <- fit_set("vole",   d = id_env_f)
+winter_all <- fit_set("winter", d = id_env)
+winter_f   <- fit_set("winter", d = id_env_f)
+
+
+
+m4_diff_f <- glmmTMB::glmmTMB(fledged ~ vole_z + vole_between + (1|individual_id),
+                            data = id_env_f)
+summary(m4_diff_f)
+
+
+rep_table <- function(m) {
+  vc    <- glmmTMB::VarCorr(m)$cond
+  v_id  <- as.numeric(vc$individual_id[1, 1])
+  v_yr  <- if ("year" %in% names(vc)) as.numeric(vc$year[1, 1]) else NA
+  v_res <- sigma(m)^2
+  tot   <- sum(c(v_id, v_yr, v_res), na.rm = TRUE)
+  data.frame(var_id = v_id, var_yr = v_yr, var_res = v_res,
+             R_id = v_id / tot, R_yr = v_yr / tot)
+}
+dplyr::bind_rows(lapply(vole, rep_table), .id = "model")
+
+# same story, just without the possible pseudoreplication of duplicated nest due to no pair_id 
+
+
+```
+
+# comparing male+female with only female 
+```{r}
+tab_all <- make_table(vole_all, "vole")
+tab_f   <- make_table(vole_f,   "vole")
+tab_f
+# interleave the columns: m1 all, m1 females, m2 all, ...
+comp <- cbind(tab_all, tab_f)[, c(1, 5, 2, 6, 3, 7, 4, 8)]
+colnames(comp) <- c("m1 all", "m1 F", "m2 all", "m2 F", "m3 all", "m3 F", "m4 all", "m4 F")
+
+# add sample sizes
+n_rows  <- rep(c(nrow(id_env), nrow(id_env_f)), 4)
+n_birds <- rep(c(dplyr::n_distinct(id_env$individual_id),
+                 dplyr::n_distinct(id_env_f$individual_id)), 4)
+comp <- rbind(comp, "N nests" = n_rows, "N birds" = n_birds)
+
+knitr::kable(comp)
+write.csv(comp, "table_all_vs_females.csv")
 
 
 
