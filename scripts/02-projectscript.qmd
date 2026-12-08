@@ -83,19 +83,19 @@ summary(m2)
 
 ```
 
-# Step 3 -> making the third model: fledged number, individual and year as random effect, and sex as fixed effect
+# Step 3 -> making the third model: fledged number, individual and year as random effect, and minimum age as fixed effect
 ```{r}
 m3 <- glmmTMB::glmmTMB(fledged ~ min_age + (1|individual_id) + (1|year), data=id_env_f)
 summary(m3)
-# sex won't have a significant effect since the pairs breed for life (monogamous species), so the sex of the individual doesn't matter for fledged number. 
-# the result for sex is nog significant (p=0.8), so we can conclude that sex does not have a significant effect on the number of fledged young.
+# the minimum age has a significant effect on the number of fledged young (***).
+# this is what i also hypothesized, since the minimum age of the bird will have an effect on the number of fledged young, as older birds are more experienced and likely have better breeding success.
 
 
 
 
 ```
 
-# Step 3.1 -> third model: fledged number, annual fixed effect, sex, and individual and year as random effect
+# Step 3.1 -> third model: fledged number, annual fixed effect, minimum age, and individual and year as random effect
 ```{r} 
 #m3.1 <- glmmTMB::glmmTMB(fledged ~ sex + min_age + (1|individual_id) + (1|year), data=id_success)
 #summary(m3.1)
@@ -543,5 +543,247 @@ write.csv(comp_age, "table_age_all_vs_females.csv")
 ```
 
 
+# numbers for report 
+```{r}
+id_env_f |> dplyr::count(individual_id) |> dplyr::count(n, name = "n_individuals")
+
+dplyr::n_distinct(id_env_f$year)
+
+# records per individual: how many birds have 1, 2, 3 ... records
+repeats <- id_env_f |>
+  dplyr::count(individual_id) |>
+  dplyr::count(n, name = "n_individuals") |>
+  dplyr::rename(records_per_bird = n)
+
+# add the totals as extra rows
+summary_tab <- dplyr::bind_rows(
+  repeats |> dplyr::mutate(records_per_bird = as.character(records_per_bird)),
+  data.frame(records_per_bird = "Total individuals",
+             n_individuals    = dplyr::n_distinct(id_env_f$individual_id)),
+  data.frame(records_per_bird = "Total nests",
+             n_individuals    = nrow(id_env_f)),
+  data.frame(records_per_bird = "Years",
+             n_individuals    = dplyr::n_distinct(id_env_f$year))
+)
+names(summary_tab) <- c("Records per bird", "Number of birds")
+
+summary_tab
+
+install.packages("flextable")
+flextable::flextable(summary_tab) |>
+  flextable::autofit() |>
+  flextable::save_as_docx(path = "table_records_per_bird.docx")
+
+```
+
+# making a plot with between and within effects on separate lines 
+```{r}
+# 1. models for the figure: m4 for each covariate, with a year random effect added
+m4_age  <- glmmTMB::glmmTMB(fledged ~ age_within + age_between +
+                              (1|individual_id) + (1|year), data = id_env_f)
+m4_vole <- glmmTMB::glmmTMB(fledged ~ vole_within + vole_between +
+                              (1|individual_id) + (1|year), data = id_env_f)
+
+# 2. predictions: population-level lines (random effects ignored) with 95% bands
+make_pred <- function(m, x, d) {
+  w <- paste0(x, "_within")
+  b <- paste0(x, "_between")
+  grid <- function(v) seq(min(d[[v]]), max(d[[v]]), length.out = 100)
+
+  # within line: vary the within component, hold between at its mean
+  nd_w <- data.frame(individual_id = d$individual_id[1], year = d$year[1], xv = grid(w))
+  nd_w[[w]] <- nd_w$xv
+  nd_w[[b]] <- mean(d[[b]])
+
+  # between line: vary the between component, hold within at 0
+  nd_b <- data.frame(individual_id = d$individual_id[1], year = d$year[1], xv = grid(b))
+  nd_b[[b]] <- nd_b$xv
+  nd_b[[w]] <- 0
+
+  one <- function(nd, type) {
+    p <- predict(m, newdata = nd, re.form = NA, se.fit = TRUE)
+    data.frame(x = nd$xv, fit = p$fit,
+               lwr = p$fit - 1.96 * p$se.fit,
+               upr = p$fit + 1.96 * p$se.fit,
+               effect = type)
+  }
+  dplyr::bind_rows(one(nd_w, "Within-individual"), one(nd_b, "Between-individual"))
+}
+
+pred <- dplyr::bind_rows(
+  make_pred(m4_age,  "age",  id_env_f) |> dplyr::mutate(covariate = "Age"),
+  make_pred(m4_vole, "vole", id_env_f) |> dplyr::mutate(covariate = "Vole index (March)")
+)
+
+# 3. plot
+p <- ggplot2::ggplot(pred, ggplot2::aes(x, fit, colour = effect, fill = effect)) +
+  ggplot2::geom_ribbon(ggplot2::aes(ymin = lwr, ymax = upr), alpha = 0.2, colour = NA) +
+  ggplot2::geom_line(linewidth = 1) +
+  ggplot2::facet_wrap(~ covariate, scales = "free_x") +
+  ggplot2::scale_colour_manual(values = c("Within-individual" = "#1b9e77",
+                                          "Between-individual" = "#d95f02")) +
+  ggplot2::scale_fill_manual(values = c("Within-individual" = "#1b9e77",
+                                        "Between-individual" = "#d95f02")) +
+  ggplot2::labs(x = "Standardised covariate (SD units)",
+                y = "Predicted chicks fledged",
+                colour = NULL, fill = NULL) +
+  ggplot2::theme_minimal() +
+  ggplot2::theme(legend.position = "bottom")
+p
+
+ggplot2::ggsave("fig_within_between.png", p, width = 8, height = 4, dpi = 300)
+
+# line value at within = 0, used to centre the within points on the line
+fit0 <- pred |>
+  dplyr::filter(effect == "Within-individual") |>
+  dplyr::group_by(covariate) |>
+  dplyr::slice(which.min(abs(x))) |>
+  dplyr::ungroup() |>
+  dplyr::select(covariate, fit0 = fit)
+
+make_points <- function(x, d, label) {
+  w <- paste0(x, "_within")
+  b <- paste0(x, "_between")
+  f0 <- fit0$fit0[fit0$covariate == label]
+
+  within_pts <- d |>
+    dplyr::group_by(individual_id) |>
+    dplyr::mutate(y = fledged - mean(fledged) + f0) |>
+    dplyr::ungroup() |>
+    dplyr::transmute(x = .data[[w]], y = y, n = NA_real_,
+                     effect = "Within-individual", covariate = label)
+
+  between_pts <- d |>
+    dplyr::group_by(individual_id) |>
+    dplyr::summarise(x = dplyr::first(.data[[b]]), y = mean(fledged),
+                     n = dplyr::n(), .groups = "drop") |>
+    dplyr::mutate(effect = "Between-individual", covariate = label) |>
+    dplyr::select(x, y, n, effect, covariate)
+
+  dplyr::bind_rows(within_pts, between_pts)
+}
+
+pts <- dplyr::bind_rows(
+  make_points("age",  id_env_f, "Age"),
+  make_points("vole", id_env_f, "Vole index (March)")
+)
+
+cols <- c("Within-individual" = "#1b9e77", "Between-individual" = "#d95f02")
+
+p2 <- ggplot2::ggplot() +
+  ggplot2::geom_point(data = dplyr::filter(pts, effect == "Within-individual"),
+                      ggplot2::aes(x, y, colour = effect), alpha = 0.2, size = 1) +
+  ggplot2::geom_point(data = dplyr::filter(pts, effect == "Between-individual"),
+                      ggplot2::aes(x, y, colour = effect, size = n), alpha = 0.4) +
+  ggplot2::geom_ribbon(data = pred,
+                       ggplot2::aes(x, ymin = lwr, ymax = upr, fill = effect),
+                       alpha = 0.25) +
+  ggplot2::geom_line(data = pred, ggplot2::aes(x, fit, colour = effect), linewidth = 1) +
+  ggplot2::facet_grid(covariate ~ effect, scales = "free_x") +
+  ggplot2::scale_colour_manual(values = cols, guide = "none") +
+  ggplot2::scale_fill_manual(values = cols, guide = "none") +
+  ggplot2::scale_size_continuous(range = c(0.8, 3.5), name = "Records per bird") +
+  ggplot2::labs(x = "Standardised covariate (SD units)",
+                y = "Chicks fledged") +
+  ggplot2::theme_minimal() +
+  ggplot2::theme(legend.position = "bottom")
+p2
+
+ggplot2::ggsave("fig_within_between_points.png", p2, width = 8, height = 7, dpi = 300)
+
+
+
+```
+
+# final tables 
+```{r} 
+# like make_table(), plus m3 without the year random effect (m3_noyr)
+make_table5 <- function(set, x, d) {
+  m3_noyr <- glmmTMB::glmmTMB(
+    reformulate(c(paste0(x, "_z"), "(1|individual_id)"), response = "fledged"),
+    data = d)
+  models <- list(set[[1]], set[[2]], set[[3]], m3_noyr, set[[4]])   # m1, m2, m3, m3_noyr, m4
+  tab <- sapply(models, model_col, x = x)
+  colnames(tab) <- c("m1", "m2", "m3", "m3_noyr", "m4")
+  rownames(tab) <- c("Intercept (95% CI)", "Population effect", "Within-subject effect",
+                     "Between-subject effect", "Variance id", "Variance yr",
+                     "Variance residual", "Repeatability id", "Repeatability yr")
+  tab
+}
+
+to_template <- function(tab) {
+  blank <- rep("", ncol(tab))
+  rbind(blank,
+        tab["Intercept (95% CI)", ],
+        blank,
+        tab["Population effect", ],
+        blank,
+        tab["Within-subject effect", ],
+        tab["Between-subject effect", ],
+        blank,
+        blank,
+        tab["Variance id", ],
+        tab["Variance yr", ],
+        tab["Variance residual", ],
+        blank,
+        tab["Repeatability id", ],
+        tab["Repeatability yr", ])
+}
+
+tab_f   <- make_table5(vole_f,   "vole", id_env_f)
+tab_all <- make_table5(vole_all, "vole", id_env)
+
+tab_age_f   <- make_table5(age_f,   "age", id_env_f)
+tab_age_all <- make_table5(age_all, "age", id_env)
+
+tpl <- to_template(tab_f)          # same for tab_age_f
+write.table(tpl, pipe("pbcopy"), sep = "\t", quote = FALSE,
+            row.names = FALSE, col.names = FALSE)
+
+comp <- cbind(tab_all, tab_f)[, c(1, 6, 2, 7, 3, 8, 4, 9, 5, 10)]
+colnames(comp) <- c("m1 all", "m1 F", "m2 all", "m2 F", "m3 all", "m3 F",
+                    "m3_noyr all", "m3_noyr F", "m4 all", "m4 F")
+
+# exporting it as a nice table for in my repor t
+
+tab_df <- data.frame(Term = rownames(tab_f), tab_f, check.names = FALSE)
+
+ft <- flextable::flextable(tab_df) |>
+  flextable::theme_booktabs() |>                              # top, header and bottom rules only
+  flextable::fontsize(size = 9, part = "all") |>
+  flextable::align(j = 2:ncol(tab_df), align = "center", part = "all") |>
+  flextable::bold(part = "header") |>
+  flextable::autofit()
+
+ft   # shows in the Viewer pane
+
+# as a Word table
+flextable::save_as_docx(ft, path = "table_vole_females.docx")
+
+# as an image
+flextable::save_as_image(ft, path = "table_vole_females.png", res = 300)
+
+# and for age 
+print_tab <- function(tab, caption, file) {
+  tab_df <- data.frame(Term = rownames(tab), tab, check.names = FALSE)
+  ft <- flextable::flextable(tab_df) |>
+    flextable::theme_booktabs() |>
+    flextable::font(fontname = "Arial", part = "all") |>
+    flextable::fontsize(size = 9, part = "all") |>
+    flextable::align(j = 2:ncol(tab_df), align = "center", part = "all") |>
+    flextable::bold(part = "header") |>
+    flextable::set_header_labels(Term = "") |>
+    flextable::set_caption(caption) |>
+    flextable::autofit()
+  flextable::save_as_docx(ft, path = file)
+  ft
+}
+
+print_tab(tab_f,     "Vole index models (females)", "table_vole_females.docx")
+print_tab(tab_age_f, "Age models (females)",        "table_age_females.docx")
+
+# as an image, for slides
+flextable::save_as_image(ft, path = "table_vole_females.png", res = 300)
+flextable::save_as_image(ft, path = "table_age_females.png", res = 300)
 
 ```
