@@ -779,11 +779,12 @@ print_tab <- function(tab, caption, file) {
   ft
 }
 
-print_tab(tab_f,     "Vole index models (females)", "table_vole_females.docx")
-print_tab(tab_age_f, "Age models (females)",        "table_age_females.docx")
+
+ft_vole <- print_tab(tab_f,     "Vole index models (females)", "table_vole_females.docx")
+ft_age  <- print_tab(tab_age_f, "Age models (females)",        "table_age_females.docx")
 
 # as an image, for slides
-flextable::save_as_image(ft, path = "table_vole_females.png", res = 300)
-flextable::save_as_image(ft, path = "table_age_females.png", res = 300)
+flextable::save_as_image(ft_vole, path = "table_vole_females.png", res = 300)
+flextable::save_as_image(ft_age,  path = "table_age_females.png",  res = 300)
 
 ```
